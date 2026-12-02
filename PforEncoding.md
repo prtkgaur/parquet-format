@@ -157,8 +157,8 @@ Data section sizes:
 | Offset | Field | Size | Type | Description |
 |--------|-------|------|------|-------------|
 | 0 | frame_of_reference | 4 bytes | int32 | Subtracted from every value in the vector. Any value of the type; see [Frame of Reference](#frame-of-reference). |
-| 4 | bit_width | 1 byte | uint8 | Bits per packed delta value. Range: \[0, 32\]. |
-| 5 | num_exceptions | 2 bytes | uint16 | Number of exception values in this vector. |
+| 4 | bit_width | 1 byte | uint8 | Bits per packed delta value in bits 0..6; bit 7 is reserved. Range: \[0, 32\]. |
+| 5 | num_exceptions | 2 bytes | uint16 | Number of exception values in this vector. At most the number of elements in the vector. |
 
 #### PforVectorInfo for INT64 (11 bytes)
 
@@ -173,8 +173,21 @@ Data section sizes:
 | Offset | Field | Size | Type | Description |
 |--------|-------|------|------|-------------|
 | 0 | frame_of_reference | 8 bytes | int64 | Subtracted from every value in the vector. Any value of the type; see [Frame of Reference](#frame-of-reference). |
-| 8 | bit_width | 1 byte | uint8 | Bits per packed delta value. Range: \[0, 64\]. |
-| 9 | num_exceptions | 2 bytes | uint16 | Number of exception values in this vector. |
+| 8 | bit_width | 1 byte | uint8 | Bits per packed delta value in bits 0..6; bit 7 is reserved. Range: \[0, 64\]. |
+| 9 | num_exceptions | 2 bytes | uint16 | Number of exception values in this vector. At most the number of elements in the vector. |
+
+**The bit_width byte.** Bits 0..6 hold the width, and bit 7 is reserved. Writers MUST
+write bit 7 as 0.
+
+The width takes seven bits rather than six because its range is 0..64 inclusive, and 64
+does not fit in six. A six-bit mask reads an INT64 vector whose deltas need the full 64
+bits as width 0. Such a vector has no exceptions either, so the misread looks exactly
+like a constant vector: the reader fills the output with the frame of reference, and
+neither a size mismatch nor an error reveals the corruption.
+
+**The num_exceptions field is unsigned** so that its bound, the vector size, is
+representable: the maximum vector size is 32768, one past the largest signed 16-bit
+value.
 
 #### PackedValues
 
@@ -477,6 +490,8 @@ page_bytes = 7                                   // page header
 | Constant            | Value   | Description                             |
 |---------------------|---------|-----------------------------------------|
 | Vector size         | 1024    | Default elements per compressed vector  |
+| Min vector size     | 8       | log\_vector\_size 3                     |
+| Max vector size     | 32,768  | log\_vector\_size 15                    |
 | INT32 max bit width | 32      | Maximum bits for uint32 delta           |
 | INT64 max bit width | 64      | Maximum bits for uint64 delta           |
-| Max exceptions      | 65,535  | uint16 limit per vector                 |
+| Max exceptions      | 32,768  | Bounded by the maximum vector size      |
