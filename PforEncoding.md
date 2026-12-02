@@ -334,12 +334,45 @@ For each vector:
 
 1. Read PforVectorInfo from the vector header.
 2. Unpack `bit_width`-bit unsigned integers from PackedValues.
-3. Add `frame_of_reference` to each unpacked integer (signed addition).
+3. Add `frame_of_reference` to each unpacked integer, modulo 2^(8 * value\_byte\_width).
 4. Patch exceptions: for each (position, value) in the exception arrays,
    overwrite the decoded output at that position with the stored value.
 
 **Special case:** If `bit_width == 0` and `num_exceptions == 0`, all values
 equal `frame_of_reference`. Fill the output array and return.
+
+### Reader Validation
+
+A PFOR page is read from bytes that may be truncated or corrupt, and the fields below
+size the reads and writes that follow them. A reader MUST reject a page in which any of
+the following holds, rather than derive a length from the field and continue:
+
+| Check | Field |
+|-------|-------|
+| Fewer than 7 bytes remain for the page header | -- |
+| `packing_mode` is not 0 | packing_mode |
+| `value_byte_width` disagrees with the column's physical type | value_byte_width |
+| `log_vector_size` is outside \[3, 15\] | log_vector_size |
+| `num_elements` is negative | num_elements |
+| In a DataPageHeaderV2, `num_elements` differs from `num_values - num_nulls` | num_elements |
+| In a DataPageHeader, `num_elements` exceeds `num_values`, or is less than the number of non-null values the definition levels mark | num_elements |
+| The offset array for `ceil(num_elements / vector_size)` vectors does not fit in the page | -- |
+| The first offset is not `num_vectors * 4`, an offset is not larger than the one before it, or an offset is at or past the end of the page | offset array |
+| Fewer bytes remain than the vector header needs | -- |
+| `bit_width`, after masking off bit 7, exceeds 32 for INT32 or 64 for INT64 | bit_width |
+| `num_exceptions` exceeds the number of elements in the vector | num_exceptions |
+| The packed values and the exception sections do not fit in the bytes that remain | bit_width, num_exceptions |
+| Any exception position is at or past the vector's element count | exception positions |
+
+`bit_width` and `num_exceptions` need explicit range checks because neither produces a
+short read when it is wrong: each still names a length the reader can act on. An
+exception position needs one because it indexes output the reader has already sized,
+so a position past the end is a write outside that buffer.
+
+A gap or an overlap between vectors passes the offset checks and leaves every read
+inside the page. A writer MUST place each vector immediately after the one before it,
+as [Offset Array](#offset-array) describes, and a reader MAY reject an offset that
+differs from the previous offset plus the previous vector's size.
 
 ## Example 1: Integer Keys with an Outlier
 
