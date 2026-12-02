@@ -86,7 +86,7 @@ All multi-byte values are little-endian.
  Byte:    0              1               2              3    4    5    6
        +----------------+---------------+--------------+----+----+----+----+
        | packing        | log_vector    | value_byte   |     num_elements  |
-       | _mode          | _size         | _width       |     (uint32 LE)   |
+       | _mode          | _size         | _width       |     (int32 LE)    |
        +----------------+---------------+--------------+----+----+----+----+
 ```
 
@@ -95,7 +95,7 @@ All multi-byte values are little-endian.
 | 0 | packing_mode | 1 byte | uint8 | Packing mode (must be 0 = FOR + bit-packing) |
 | 1 | log_vector_size | 1 byte | uint8 | log2(vector\_size). Must be in \[3, 15\]. Default: 10 (vector size 1024) |
 | 2 | value_byte_width | 1 byte | uint8 | Bytes per integer value: 4 (INT32) or 8 (INT64) |
-| 3 | num_elements | 4 bytes | uint32 | Total number of integer values in the page |
+| 3 | num_elements | 4 bytes | int32 | Number of non-null values in the page. MUST NOT be negative. |
 
 The number of vectors is `ceil(num_elements / vector_size)`. The last vector may
 contain fewer than `vector_size` elements.
