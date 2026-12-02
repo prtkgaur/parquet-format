@@ -107,7 +107,7 @@ All multi-byte values are little-endian.
 
 | Offset | Field | Size | Type | Description |
 |--------|-------|------|------|-------------|
-| 0 | packing_mode | 1 byte | uint8 | Packing mode: 0 = FOR + bit-packing; 1 = FastLanes layout for full delta vectors (see [FastLanes Layout](#fastlanes-layout)) |
+| 0 | packing_mode | 1 byte | uint8 | Packing mode: 0 = FOR + bit-packing; 1 = FastLanes layout for full delta vectors (see [FastLanes Layout](#fastlanes-layout)). Every other value is invalid. |
 | 1 | log_vector_size | 1 byte | uint8 | log2(vector\_size). MUST be in \[3, 15\]. Default: 10 (vector size 1024) |
 | 2 | value_byte_width | 1 byte | uint8 | Bytes per integer value: 4 (INT32) or 8 (INT64) |
 | 3 | num_elements | 4 bytes | int32 | Number of non-null values in the page. MUST NOT be negative. |
