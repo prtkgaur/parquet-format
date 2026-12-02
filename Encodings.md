@@ -444,5 +444,10 @@ width, the exceptions -- is then chosen over the differences exactly as it would
 be over the values, and a reader runs one extra step, a prefix sum, to reverse
 the differencing.
 
+A page MAY instead store its full INT32 delta vectors in the layout of the
+FastLanes paper, which splits each vector's chain of additions into 32
+independent chains. That choice is packing mode 1 in the PFOR header; every
+other vector in such a page is stored as in packing mode 0.
+
 The detailed specification of the PFOR encoding, including the page layout and
 the encoding and decoding procedures, is in [PforEncoding.md](PforEncoding.md).

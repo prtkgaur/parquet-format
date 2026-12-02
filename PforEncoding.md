@@ -107,7 +107,7 @@ All multi-byte values are little-endian.
 
 | Offset | Field | Size | Type | Description |
 |--------|-------|------|------|-------------|
-| 0 | packing_mode | 1 byte | uint8 | Packing mode. MUST be 0 (FOR + bit-packing) |
+| 0 | packing_mode | 1 byte | uint8 | Packing mode: 0 = FOR + bit-packing; 1 = FastLanes layout for full delta vectors (see [FastLanes Layout](#fastlanes-layout)) |
 | 1 | log_vector_size | 1 byte | uint8 | log2(vector\_size). MUST be in \[3, 15\]. Default: 10 (vector size 1024) |
 | 2 | value_byte_width | 1 byte | uint8 | Bytes per integer value: 4 (INT32) or 8 (INT64) |
 | 3 | num_elements | 4 bytes | int32 | Number of non-null values in the page. MUST NOT be negative. |
@@ -149,7 +149,8 @@ Thrift header.)
 
 Each vector is self-describing and contains the FOR metadata, bit-packed residual
 values, and exception data. A vector in the delta mode carries one more field, its
-start value, between the metadata and the packed residuals.
+start value, between the metadata and the packed residuals. A FastLanes delta vector
+also carries lane bases after the start value (see [FastLanes Layout](#fastlanes-layout)).
 
 ```
 +------------------+---------------+----------------+--------------------+-----------------+
@@ -159,15 +160,20 @@ start value, between the metadata and the packed residuals.
 ```
 
 Vector header sizes:
-| Type   | PforVectorInfo | Total Header, plain | Total Header, delta mode |
-|--------|----------------|---------------------|--------------------------|
-| INT32  | 7 bytes        | 7 bytes             | 11 bytes                 |
-| INT64  | 11 bytes       | 11 bytes            | 19 bytes                 |
+| Type   | PforVectorInfo | Total Header, plain | Total Header, delta mode | Total Header, FastLanes delta |
+|--------|----------------|---------------------|--------------------------|-------------------------------|
+| INT32  | 7 bytes        | 7 bytes             | 11 bytes                 | 135 bytes                     |
+| INT64  | 11 bytes       | 11 bytes            | 19 bytes                 | --                            |
+
+A FastLanes delta vector is a vector that uses the layout of packing mode 1 (see
+[Which vectors use it](#which-vectors-use-it)). Its header adds 124 bytes of lane bases
+after StartValue.
 
 Data section sizes:
 | Section             | Size Formula                              | Description                  |
 |---------------------|-------------------------------------------|------------------------------|
 | StartValue          | value\_byte\_width bytes, or 0            | Present only in the delta mode |
+| LaneBases           | 124 bytes, or 0                           | Present only in a FastLanes delta vector |
 | PackedValues        | ceil(N * bit\_width / 8)                  | Bit-packed residual values   |
 | ExceptionPositions  | num\_exceptions * 2 bytes                 | uint16 indices of exceptions |
 | ExceptionValues     | num\_exceptions * value\_byte\_width bytes | Original values, or differences in the delta mode |
@@ -247,7 +253,8 @@ The FOR-encoded residuals, bit-packed into
 residuals of the differences between successive values, not of the values. Values are
 packed from the least significant bit of each byte to the most significant bit, in
 groups of 8 values, using the same bit-packing order as the
-[RLE/Bit-Packing Hybrid](Encodings.md#RLE) encoding.
+[RLE/Bit-Packing Hybrid](Encodings.md#RLE) encoding. A FastLanes delta vector packs them
+in the lane container instead (see [FastLanes Layout](#fastlanes-layout)).
 
 Exception positions contain 0 as a placeholder in the packed data. The actual
 exception values are stored separately and patched during decoding.
@@ -264,7 +271,8 @@ for any frame.
 #### ExceptionPositions
 
 An array of `num_exceptions` little-endian uint16 values, each giving
-the 0-based index within the vector of an exception value.
+the 0-based index within the vector of an exception value. In a FastLanes delta vector
+each is the slot position `p` instead (see [FastLanes Layout](#fastlanes-layout)).
 
 Writers MUST write strictly increasing positions within a vector. A reader MAY reject a
 vector whose positions are not strictly increasing. A reader that accepts such a vector
@@ -491,7 +499,8 @@ the following holds, rather than derive a length from the field and continue:
 | Check | Field |
 |-------|-------|
 | Fewer than 7 bytes remain for the PFOR header | -- |
-| `packing_mode` is not 0 | packing_mode |
+| `packing_mode` is not 0 or 1 | packing_mode |
+| `packing_mode` is 1 and `value_byte_width` is not 4 or `log_vector_size` is not 10 | packing_mode |
 | `value_byte_width` disagrees with the column's physical type | value_byte_width |
 | `log_vector_size` is outside \[3, 15\] | log_vector_size |
 | `num_elements` is negative | num_elements |
@@ -499,7 +508,7 @@ the following holds, rather than derive a length from the field and continue:
 | In a DataPageHeader, `num_elements` exceeds `num_values`, or is less than the number of non-null values the definition levels mark | num_elements |
 | The offset array for `ceil(num_elements / vector_size)` vectors does not fit in the page | -- |
 | The first offset is not `num_vectors * 4`, an offset is not larger than the one before it, or an offset is at or past the end of the page | offset array |
-| Fewer bytes remain than the vector header needs, including StartValue when the delta flag is set | bit_width |
+| Fewer bytes remain than the vector header needs, including StartValue when the delta flag is set and the 31 lane bases of a FastLanes vector | bit_width |
 | `bit_width`, after masking off bit 7, exceeds 32 for INT32 or 64 for INT64 | bit_width |
 | `num_exceptions` exceeds the number of elements in the vector | num_exceptions |
 | The packed values and the exception sections do not fit in the bytes that remain | bit_width, num_exceptions |
@@ -514,6 +523,107 @@ A gap or an overlap between vectors passes the offset checks and leaves every re
 inside the page. A writer MUST place each vector immediately after the one before it,
 as [Offset Array](#offset-array) describes, and a reader MAY reject an offset that
 differs from the previous offset plus the previous vector's size.
+
+## FastLanes Layout
+
+Packing mode 1 stores the full delta vectors of an INT32 page in the layout of the
+FastLanes paper (Afroozeh and Boncz, "The FastLanes Compression Layout: Decoding >100
+Billion Integers per Second with Scalar Code", VLDB 2023). The layout splits a vector's
+single chain of 1024 dependent additions into 32 independent chains, which a reader can
+advance together with one vector addition per step.
+
+### Which vectors use it
+
+A page in packing mode 1 has `value_byte_width` 4 and `log_vector_size` 10. In such a
+page, a vector uses the FastLanes layout when its delta flag is set and it holds 1024
+elements. Every other vector in the page, which is every plain vector and a shorter last
+vector, uses the layout of packing mode 0 unchanged. A reader decides which layout a
+vector uses from the page's packing mode, the vector's delta flag and its element count;
+nothing else in the vector records it.
+
+### Positions
+
+The 1024 slots of a FastLanes vector are numbered by position `p` in 0..1023, arranged
+as 32 rows of 32 lanes: row `p div 32`, lane `p mod 32`. With
+`FL_ORDER = [0, 4, 2, 6, 1, 5, 3, 7]`:
+
+```
+index(p)    = (p mod 16) * 64 + FL_ORDER[(p div 16) mod 8] * 8 + (p div 128)
+start(l)    = (l mod 16) * 64 + FL_ORDER[l div 16] * 8
+pos(l, k)   = FL_ORDER[k div 8] * 16 + (k mod 8) * 128 + l
+```
+
+`index(p)` is the index within the vector of the value whose difference is stored at
+position `p`. Lane `l` holds the 32 consecutive values at indices `start(l)` to
+`start(l) + 31`, and the `k`-th of them, at index `start(l) + k`, is stored at position
+`pos(l, k)`, so `index(pos(l, k)) = start(l) + k`.
+
+`index` is the permutation the paper calls the Unified Transposed Layout. It does not
+depend on the lane width, and the FastLanes reference implementation applies the same
+permutation to 8, 16, 32 and 64-bit values
+([transpose](https://github.com/cwida/FastLanes/blob/f0edc1020a538f1f8098640fce8347c9ac247a0d/publications/data_parallelized_encodings/fls_generated/fallback/scalar_av_uf1/fallback_scalar_av_1024_uf1_transpose_src.cpp)).
+As a check, `index(p)` for `p` from 0 to 31 is:
+
+```
+  0   64  128  192  256  320  384  448  512  576  640  704  768  832  896  960
+ 32   96  160  224  288  352  416  480  544  608  672  736  800  864  928  992
+```
+
+### Vector format
+
+```
++------------------+------------+--------------+----------------+--------------------+-----------------+
+|  PforVectorInfo  | StartValue |  LaneBases   |  PackedValues  | ExceptionPositions | ExceptionValues |
+|      (7B)        |    (4B)    |   (124B)     |  (128 * bw B)  |     (variable)     |   (variable)    |
++------------------+------------+--------------+----------------+--------------------+-----------------+
+```
+
+* **LaneBases**: 31 little-endian int32 values, for lanes 1 to 31 in order. A writer
+  MUST store as the base of lane `l` the value at index `start(l) - 1` of the vector,
+  `values[start(l) - 1]`. The base of lane 0 is StartValue.
+* **PackedValues**: the residuals of the differences `d[]` defined in
+  [Delta Mode](#delta-mode), placed so that position `p` holds the residual of
+  `d[index(p)]`, and packed in the FastLanes container described below.
+* **ExceptionPositions**: positions `p`, not indices within the vector, strictly
+  increasing as in a sequential vector.
+* **ExceptionValues**: the difference `d[index(p)]` for each listed position.
+
+PforVectorInfo, StartValue, the frame of reference, the bit width and the exceptions
+otherwise mean what they mean in a sequential delta vector. The residuals are those of
+the sequential delta vector, placed in a different order.
+
+The stored lane bases define the decoded values: each lane's running sum starts from
+its stored base, as [Decoding a FastLanes vector](#decoding-a-fastlanes-vector) shows,
+and not from a sum of the differences before it. A reader MAY reject a vector in which
+a stored base differs from the decoded value at index `start(l) - 1`.
+
+### The container
+
+The container packs the 1024 residuals in position order at `bit_width` bits each. It
+is `32 * bit_width` little-endian uint32 words, so it has the same size as the
+sequential layout's packed values. Lane `l` owns words `j * 32 + l` for `j` from 0 to
+`bit_width - 1`, read as one little-endian bit stream: the residual at row `r` of lane
+`l` occupies bits `r * bit_width` to `r * bit_width + bit_width - 1` of that stream, and
+a residual that runs past the end of a word continues in the low bits of the lane's
+next word. Rows are packed in order 0 to 31. With `bit_width` 0, no words are stored.
+
+### Decoding a FastLanes vector
+
+1. Unpack the container into `grid[0..1023]` in position order, add
+   `frame_of_reference` to each value modulo 2^32, and overwrite each listed
+   exception position with its stored difference.
+2. For each lane `l`, run the lane's chain from its base, modulo 2^32:
+
+   ```
+   acc = base[l]                       (base[0] = StartValue)
+   for k in 0 .. 31:
+     acc += grid[pos(l, k)]
+     output[start(l) + k] = acc
+   ```
+
+The patch MUST come before the sums, as in a sequential delta vector. The output is in
+the vector's original order. A reader MAY run the 32 chains in any order or together,
+since none depends on another.
 
 ## Example 1: Integer Keys with an Outlier
 
@@ -678,10 +788,14 @@ from the frame, which is small on a tight cluster with a few outliers.
 ```
 vector_bytes = vector_header_size                           // INT32: 7, INT64: 11
              + (delta_flag ? value_byte_width : 0)          // start value (delta mode only)
+             + (fastlanes ? 124 : 0)                        // lane bases (FastLanes delta only)
              + ceil(num_elements * bit_width / 8)           // packed values
              + num_exceptions * 2                           // exception positions (uint16)
              + num_exceptions * value_byte_width            // exception values (4 or 8)
 ```
+
+`fastlanes` is true for a FastLanes delta vector, whose packed values are then
+`128 * bit_width` bytes, the same as the formula gives for its 1024 elements.
 
 ### Page Size Formula
 
