@@ -177,7 +177,9 @@ Data section sizes:
 | 9 | num_exceptions | 2 bytes | uint16 | Number of exception values in this vector. At most the number of elements in the vector. |
 
 **The bit_width byte.** Bits 0..6 hold the width, and bit 7 is reserved. Writers MUST
-write bit 7 as 0.
+write bit 7 as 0, and readers MUST reject a vector whose bit 7 is set. A reader that
+masked the bit off instead would decode a vector written by a later revision that
+claims the bit as if the bit meant nothing, and return wrong values without an error.
 
 The width takes seven bits rather than six because its range is 0..64 inclusive, and 64
 does not fit in six. A six-bit mask reads an INT64 vector whose deltas need the full 64
@@ -359,7 +361,7 @@ the following holds, rather than derive a length from the field and continue:
 | The offset array for `ceil(num_elements / vector_size)` vectors does not fit in the page | -- |
 | The first offset is not `num_vectors * 4`, an offset is not larger than the one before it, or an offset is at or past the end of the page | offset array |
 | Fewer bytes remain than the vector header needs | -- |
-| `bit_width`, after masking off bit 7, exceeds 32 for INT32 or 64 for INT64 | bit_width |
+| Bit 7 of `bit_width` is set, or `bit_width` exceeds 32 for INT32 or 64 for INT64 | bit_width |
 | `num_exceptions` exceeds the number of elements in the vector | num_exceptions |
 | The packed values and the exception sections do not fit in the bytes that remain | bit_width, num_exceptions |
 | Any exception position is at or past the vector's element count | exception positions |
