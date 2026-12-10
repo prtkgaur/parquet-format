@@ -25,9 +25,10 @@ This file contains the detailed specification of the
 
 ## Overview
 
-PFOR encoding consists of a 7-byte PFOR header followed by an offset array and one
+PFOR encoding consists of a 7-byte PFOR header followed by an offset array and zero
 or more encoded vectors (batches of values). Each vector contains up to
-`vector_size` elements (default 1024).
+`vector_size` elements (default 1024). A page with `num_elements` 0 has no vectors and
+an empty offset array, and is 7 bytes long.
 
 ```
 +-------------+-----------------------------+--------------------------------------+
@@ -62,7 +63,7 @@ The compression pipeline for each vector is:
                               v
     +----------------------------------------------------------+
     |  3. EXCEPTION EXTRACTION                                 |
-    |     Values exceeding mask are exceptions                 |
+    |     Deltas exceeding mask are exceptions                 |
     |     Replace with 0 placeholder in delta array            |
     +----------------------------------------------------------+
                               |
@@ -92,8 +93,8 @@ All multi-byte values are little-endian.
 
 | Offset | Field | Size | Type | Description |
 |--------|-------|------|------|-------------|
-| 0 | packing_mode | 1 byte | uint8 | Packing mode (must be 0 = FOR + bit-packing) |
-| 1 | log_vector_size | 1 byte | uint8 | log2(vector\_size). Must be in \[3, 15\]. Default: 10 (vector size 1024) |
+| 0 | packing_mode | 1 byte | uint8 | Packing mode. MUST be 0 (FOR + bit-packing) |
+| 1 | log_vector_size | 1 byte | uint8 | log2(vector\_size). MUST be in \[3, 15\]. Default: 10 (vector size 1024) |
 | 2 | value_byte_width | 1 byte | uint8 | Bytes per integer value: 4 (INT32) or 8 (INT64) |
 | 3 | num_elements | 4 bytes | int32 | Number of non-null values in the page. MUST NOT be negative. |
 
@@ -106,7 +107,8 @@ enables independent validation and debugging without schema context.
 
 **Note:** The number of elements per vector and the packed data size are NOT stored
 in the header. They are derived:
-* Elements per vector: `vector_size` for all vectors except the last, which may be smaller.
+* Elements per vector: `vector_size` for all vectors except the last, which may be
+  smaller.
 * Packed data size: `ceil(num_elements_in_vector * bit_width / 8)`.
 
 ### Offset Array
@@ -203,10 +205,10 @@ value.
 
 #### PackedValues
 
-The FOR-encoded deltas, bit-packed into `ceil(num_elements_in_vector * bit_width / 8)` bytes.
-Values are packed from the least significant bit of each byte to the most significant bit,
-in groups of 8 values, using the same bit-packing order as the
-[RLE/Bit-Packing Hybrid](Encodings.md#RLE) encoding.
+The FOR-encoded deltas, bit-packed into
+`ceil(num_elements_in_vector * bit_width / 8)` bytes. Values are packed from the least
+significant bit of each byte to the most significant bit, in groups of 8 values, using
+the same bit-packing order as the [RLE/Bit-Packing Hybrid](Encodings.md#RLE) encoding.
 
 Exception positions contain 0 as a placeholder in the packed data. The actual
 exception values are stored separately and patched during decoding.
@@ -249,16 +251,16 @@ it back. The minimum is the obvious choice and makes every delta fit without a s
 so a writer MAY simply use it.
 
 A writer MAY also choose a frame above the minimum, and on a tight cluster with a
-few low outliers it should. With the frame at the minimum, one value far below the
-cluster forces a width wide enough to reach the whole distance, and nothing can be
-done about it: exceptions only ever describe values above the packed window. A frame
-placed on the cluster instead narrows the window to the cluster's own spread and
+few low outliers that is the better choice. With the frame at the minimum, one value far
+below the cluster forces a width wide enough to reach the whole distance, and nothing
+can be done about it: exceptions only ever describe values above the packed window. A
+frame placed on the cluster instead narrows the window to the cluster's own spread and
 leaves the outliers to be patched -- and the values below the frame need no new
-mechanism, because the subtraction above is modular. A value below the frame wraps to
-a delta too large for `bit_width`, which is exactly the test a value above the window
+mechanism, because the subtraction above is modular. A value below the frame wraps to a
+delta too large for `bit_width`, which is exactly the test a value above the window
 fails, so it becomes an exception like any other and the stored exception value is the
-original, unreduced one. There is no sign, no direction, and no second kind of
-exception to read.
+original, unreduced one. There is no sign, no direction, and no second kind of exception
+to read.
 
 The consequence for a reader is nothing at all: the [decoding](#decoding) steps
 reconstruct either choice, because adding the frame and then overwriting the exception
@@ -266,8 +268,8 @@ positions does not depend on where the frame sits. Two writers MAY choose differ
 frames for the same input, and both pages decode to the same values.
 
 The consequence for a writer is a choice to make. A frame candidate is costed with the
-same expression the [cost model](#cost-model-bit-width-selection-informative) applies to the
-deltas it produces, so the two decisions are made together. How a writer enumerates
+same expression the [cost model](#cost-model-bit-width-selection-informative) applies to
+the deltas it produces, so the two decisions are made together. How a writer enumerates
 candidates is up to it; this specification does not prescribe a search.
 
 ### Cost-Model Bit Width Selection (informative)
@@ -471,11 +473,11 @@ outlier keys at 2,415,022 (null sentinel) interspersed.
 
 **Size Comparison:**
 
-| Encoding      | Packed + Exc | Overhead | Total        | Ratio  |
-|---------------|-------------|----------|--------------|--------|
-| PLAIN         | 4,096 B     | 0 B      | 4,096 bytes  | 1.0x   |
-| Plain FOR     | 2,048 B     | 7 B      | 2,055 bytes  | 0.50x  |
-| PFOR          | 1,536 B     | 67 B     | 1,603 bytes  | 0.39x  |
+| Encoding      | Packed  | Exceptions | Vector info | Total       | Compression |
+|---------------|---------|------------|-------------|-------------|-------------|
+| PLAIN         | 4,096 B | --         | --          | 4,096 bytes | 1.0x        |
+| Plain FOR     | 2,048 B | 0 B        | 7 B         | 2,055 bytes | 2.0x        |
+| PFOR          | 1,536 B | 60 B       | 7 B         | 1,603 bytes | 2.6x        |
 
 PFOR is 22% smaller than plain FOR, by narrowing the bit width from 16 to 12 and
 storing 10 exceptions. The narrowing is the frame's doing: with the frame at the
@@ -484,11 +486,11 @@ sentinels can only be patched because a value below the frame is an exception.
 
 ## PFOR and DELTA\_BINARY\_PACKED
 
-PFOR and [DELTA\_BINARY\_PACKED](Encodings.md#DELTAENC) are complementary: DELTA\_BINARY\_PACKED
-excels on sorted or sequential data where successive differences are small, while
-PFOR excels on data with a tight cluster and a few outliers. PFOR does not compute
-deltas between successive values -- it operates on absolute values relative to
-the frame of reference.
+PFOR and [DELTA\_BINARY\_PACKED](Encodings.md#DELTAENC) are complementary:
+DELTA\_BINARY\_PACKED excels on sorted or sequential data where successive differences
+are small, while PFOR excels on data with a tight cluster and a few outliers. PFOR does
+not compute deltas between successive values -- it operates on absolute values relative
+to the frame of reference.
 
 ## Size Calculations
 
