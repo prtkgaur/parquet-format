@@ -229,7 +229,7 @@ applies the patches in stored order, so a repeated position takes the last of it
 
 An array of `num_exceptions` values in the original integer type
 (4 bytes little-endian for INT32, 8 bytes for INT64), stored in
-the same order as the corresponding positions. These are the **original**
+the same order as the corresponding positions. These are the original
 integer values (not FOR offsets).
 
 ## Encoding
@@ -246,37 +246,33 @@ The subtraction is modular, and the unsigned cast is what prevents signed overfl
 when values span a large range (e.g., INT32\_MIN to INT32\_MAX).
 
 Which frame to use is the writer's choice. Any value of the column's type is
-valid: the frame travels in the vector info at full width and a reader only ever adds
-it back. The minimum is the obvious choice and makes every delta fit without a sign,
-so a writer MAY simply use it.
+valid: the frame is stored at full width in the vector info, and a reader only adds it
+back. With the frame at the minimum, every delta fits without a sign; a writer MAY use
+the minimum.
 
-A writer MAY also choose a frame above the minimum, and on a tight cluster with a
-few low outliers that is the better choice. With the frame at the minimum, one value far
-below the cluster forces a width wide enough to reach the whole distance, and nothing
-can be done about it: exceptions only ever describe values above the packed window. A
-frame placed on the cluster instead narrows the window to the cluster's own spread and
-leaves the outliers to be patched -- and the values below the frame need no new
-mechanism, because the subtraction above is modular. A value below the frame wraps to a
-delta too large for `bit_width`, which is exactly the test a value above the window
-fails, so it becomes an exception like any other and the stored exception value is the
-original, unreduced one. There is no sign, no direction, and no second kind of exception
-to read.
+A writer MAY also choose a frame above the minimum. With the frame at the minimum,
+no value lies below the frame, so one value far below a tight cluster sets the bit width
+to the whole distance from the cluster. With the frame on the cluster, the width covers
+the cluster's spread and the low values become exceptions. A value below the frame wraps
+under the modular subtraction to a delta too large for `bit_width`, the same test a
+value above the packed window fails, so it is stored as an ordinary exception holding
+the original value. Exceptions carry no sign or direction.
 
-The consequence for a reader is nothing at all: the [decoding](#decoding) steps
-reconstruct either choice, because adding the frame and then overwriting the exception
-positions does not depend on where the frame sits. Two writers MAY choose different
-frames for the same input, and both pages decode to the same values.
+A reader needs no extra step: the [decoding](#decoding) steps add the frame and then
+overwrite the exception positions, which gives the same values wherever the frame sits.
+Two writers MAY choose different frames for the same input, and both pages decode to the
+same values.
 
-The consequence for a writer is a choice to make. A frame candidate is costed with the
-same expression the [cost model](#cost-model-bit-width-selection-informative) applies to
-the deltas it produces, so the two decisions are made together. How a writer enumerates
-candidates is up to it; this specification does not prescribe a search.
+A writer costs a frame candidate with the same expression the
+[cost model](#cost-model-bit-width-selection-informative) applies to the deltas it
+produces, so the frame and the width are chosen together. This specification does not
+prescribe how a writer enumerates candidates.
 
 ### Cost-Model Bit Width Selection (informative)
 
 The cost model evaluates every candidate bit width and selects the one that
-minimizes total encoded size. This is the key difference from plain FOR encoding,
-which always uses the bit width of the maximum delta. It is informative, not
+minimizes total encoded size. Plain FOR encoding instead uses the bit width of the
+maximum delta. It is informative, not
 normative: a writer MAY pack at any width from 0 to the type's maximum, since a
 reader decodes every width the same way, and the model below is one way to find a
 small encoding.
@@ -309,13 +305,13 @@ bit width bucket is passed. This makes the search O(max\_bits).
 
 ### Exception Extraction
 
-After selecting the optimal bit width:
+After selecting the bit width:
 
 1. Compute `mask = (1 << bit_width) - 1` (for bit\_width < max\_bits; if
    bit\_width equals max\_bits, there are no exceptions).
 2. For each delta where `delta[i] > mask`:
    * Record the position `i` in the exception positions array.
-   * Record the **original value** `values[i]` in the exception values array.
+   * Record the original value `values[i]` in the exception values array.
    * Replace `delta[i]` with 0 in the delta array (placeholder for bit-packing).
 
 ### Bit-Packing
@@ -479,18 +475,16 @@ outlier keys at 2,415,022 (null sentinel) interspersed.
 | Plain FOR     | 2,048 B | 0 B        | 7 B         | 2,055 bytes | 2.0x        |
 | PFOR          | 1,536 B | 60 B       | 7 B         | 1,603 bytes | 2.6x        |
 
-PFOR is 22% smaller than plain FOR, by narrowing the bit width from 16 to 12 and
-storing 10 exceptions. The narrowing is the frame's doing: with the frame at the
-minimum the deltas reach 37,983 and 12 bits cannot hold them, and the
-sentinels can only be patched because a value below the frame is an exception.
+PFOR is 22% smaller than plain FOR: the frame on the cluster narrows the bit width from
+16 to 12, and the 10 sentinels below the frame become exceptions. With the frame at the
+minimum the deltas reach 37,983, which 12 bits cannot hold.
 
 ## PFOR and DELTA\_BINARY\_PACKED
 
-PFOR and [DELTA\_BINARY\_PACKED](Encodings.md#DELTAENC) are complementary:
-DELTA\_BINARY\_PACKED excels on sorted or sequential data where successive differences
-are small, while PFOR excels on data with a tight cluster and a few outliers. PFOR does
-not compute deltas between successive values -- it operates on absolute values relative
-to the frame of reference.
+[DELTA\_BINARY\_PACKED](Encodings.md#DELTAENC) packs the differences between
+successive values, which are small on sorted or sequential data. PFOR packs each value's
+distance from the frame of reference, which is small on a tight cluster with a few
+outliers; it does not difference successive values.
 
 ## Size Calculations
 
