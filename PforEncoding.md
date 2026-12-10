@@ -219,6 +219,10 @@ named as an exception equals `frame_of_reference`.
 An array of `num_exceptions` little-endian uint16 values, each giving
 the 0-based index within the vector of an exception value.
 
+Writers MUST write strictly increasing positions within a vector. A reader MAY reject a
+vector whose positions are not strictly increasing. A reader that accepts such a vector
+applies the patches in stored order, so a repeated position takes the last of its values.
+
 #### ExceptionValues
 
 An array of `num_exceptions` values in the original integer type
@@ -348,7 +352,8 @@ For each vector:
 2. Unpack `bit_width`-bit unsigned integers from PackedValues.
 3. Add `frame_of_reference` to each unpacked integer, modulo 2^(8 * value\_byte\_width).
 4. Patch exceptions: for each (position, value) in the exception arrays,
-   overwrite the decoded output at that position with the stored value.
+   overwrite the decoded output at that position with the stored value, in stored
+   order.
 
 **Special case:** If `bit_width == 0` and `num_exceptions == 0`, all values
 equal `frame_of_reference`. Fill the output array and return.
