@@ -117,7 +117,17 @@ measured from the start of the offset array itself.
 
 The first offset equals `num_vectors * 4` (pointing just past the offset array).
 Each subsequent offset equals the previous offset plus the stored size of the
-previous vector.
+previous vector. No padding is inserted between vectors, and nothing follows the last
+one: a writer MUST NOT write bytes after the last vector, and a reader MAY reject a
+page that has them.
+
+Offsets are relative to the start of the offset array. A vector's absolute byte
+position is `pfor_data_start + 7 + offset`, where `pfor_data_start` is the first byte
+of the PFOR header within the *decoded* page data -- that is, after the page has been
+decompressed and after any repetition and definition levels -- and `7` is the size of
+the PFOR header. (When the page is uncompressed and carries no repetition or
+definition levels, `pfor_data_start` coincides with the first byte after the page's
+Thrift header.)
 
 ### Vector Format
 
