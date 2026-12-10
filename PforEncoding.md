@@ -266,15 +266,18 @@ positions does not depend on where the frame sits. Two writers MAY choose differ
 frames for the same input, and both pages decode to the same values.
 
 The consequence for a writer is a choice to make. A frame candidate is costed with the
-same expression the [cost model](#cost-model-bit-width-selection) applies to the
+same expression the [cost model](#cost-model-bit-width-selection-informative) applies to the
 deltas it produces, so the two decisions are made together. How a writer enumerates
 candidates is up to it; this specification does not prescribe a search.
 
-### Cost-Model Bit Width Selection
+### Cost-Model Bit Width Selection (informative)
 
 The cost model evaluates every candidate bit width and selects the one that
 minimizes total encoded size. This is the key difference from plain FOR encoding,
-which always uses the bit width of the maximum delta.
+which always uses the bit width of the maximum delta. It is informative, not
+normative: a writer MAY pack at any width from 0 to the type's maximum, since a
+reader decodes every width the same way, and the model below is one way to find a
+small encoding.
 
 **Algorithm:**
 
@@ -479,36 +482,7 @@ storing 10 exceptions. The narrowing is the frame's doing: with the frame at the
 minimum the deltas reach 37,983 and 12 bits cannot hold them, and the
 sentinels can only be patched because a value below the frame is an exception.
 
-## Characteristics
-
-| Property       | Description                                                                          |
-|----------------|--------------------------------------------------------------------------------------|
-| Lossless       | All original integer values are perfectly recoverable                                |
-| Adaptive       | Cost model selects optimal bit width per vector based on data distribution           |
-| Vectorized     | Fixed-size vectors enable SIMD-optimized bit packing/unpacking                       |
-| Exception-safe | Outlier values are stored separately without inflating bit width                     |
-
-**Best use cases:**
-
-* Integer columns with mostly narrow range but occasional outliers
-* Foreign key columns (date keys, store keys, customer keys)
-* Sequence IDs with gaps or sentinel values
-* Columns where DELTA\_BINARY\_PACKED is suboptimal (non-sequential data)
-
-**Worst case scenarios:**
-
-* Uniformly distributed random integers (no outliers to exploit)
-* Very small datasets (header overhead dominates)
-* Data where all values require the same bit width (PFOR reduces to plain FOR)
-
-**Comparison with other encodings:**
-
-| Encoding              | Type Support | Compression | Best For                   |
-|-----------------------|--------------|-------------|----------------------------|
-| PLAIN                 | All          | None        | General purpose            |
-| DELTA\_BINARY\_PACKED | Int32/Int64  | High        | Sequential/sorted integers |
-| PFOR                  | Int32/Int64  | High        | Clustered with outliers    |
-| ALP                   | Float/Double | High        | Decimal-like floats        |
+## PFOR and DELTA\_BINARY\_PACKED
 
 PFOR and [DELTA\_BINARY\_PACKED](Encodings.md#DELTAENC) are complementary: DELTA\_BINARY\_PACKED
 excels on sorted or sequential data where successive differences are small, while
