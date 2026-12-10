@@ -25,7 +25,7 @@ This file contains the detailed specification of the
 
 ## Overview
 
-PFOR encoding consists of a page-level header followed by an offset array and one
+PFOR encoding consists of a 7-byte PFOR header followed by an offset array and one
 or more encoded vectors (batches of values). Each vector contains up to
 `vector_size` elements (default 1024).
 
@@ -34,7 +34,7 @@ or more encoded vectors (batches of values). Each vector contains up to
 |   Header    |        Offset Array         |            Vector Data               |
 |  (7 bytes)  |   (num_vectors * 4 bytes)   |            (variable)                |
 +-------------+------+------+-----+---------+----------+----------+-----+----------+
-| Page Header | off0 | off1 | ... | off N-1 | Vector 0 | Vector 1 | ... | Vec N-1  |
+| PFOR Header | off0 | off1 | ... | off N-1 | Vector 0 | Vector 1 | ... | Vec N-1  |
 |  (7 bytes)  | (4B) | (4B) |     |  (4B)   |(variable)|(variable)|     |(variable)|
 +-------------+------+------+-----+---------+----------+----------+-----+----------+
 ```
@@ -351,7 +351,7 @@ the following holds, rather than derive a length from the field and continue:
 
 | Check | Field |
 |-------|-------|
-| Fewer than 7 bytes remain for the page header | -- |
+| Fewer than 7 bytes remain for the PFOR header | -- |
 | `packing_mode` is not 0 | packing_mode |
 | `value_byte_width` disagrees with the column's physical type | value_byte_width |
 | `log_vector_size` is outside \[3, 15\] | log_vector_size |
@@ -515,7 +515,7 @@ vector_bytes = vector_header_size                           // INT32: 7, INT64: 
 ### Page Size Formula
 
 ```
-page_bytes = 7                                   // page header
+page_bytes = 7                                   // PFOR header
            + num_vectors * 4                     // offset array
            + sum(vector_bytes for each vector)   // all vectors
 ```
