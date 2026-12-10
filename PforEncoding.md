@@ -349,12 +349,12 @@ per value. The packing order is LSB-first in groups of 8, matching the
                   Output: Original integer array
 ```
 
-For each vector:
+For each vector, read PforVectorInfo from the vector header, then run the steps the
+diagram shows:
 
-1. Read PforVectorInfo from the vector header.
-2. Unpack `bit_width`-bit unsigned integers from PackedValues.
-3. Add `frame_of_reference` to each unpacked integer, modulo 2^(8 * value\_byte\_width).
-4. Patch exceptions: for each (position, value) in the exception arrays,
+1. Unpack `bit_width`-bit unsigned integers from PackedValues.
+2. Add `frame_of_reference` to each unpacked integer, modulo 2^(8 * value\_byte\_width).
+3. Patch exceptions: for each (position, value) in the exception arrays,
    overwrite the decoded output at that position with the stored value, in stored
    order.
 
