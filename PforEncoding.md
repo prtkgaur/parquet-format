@@ -28,8 +28,8 @@ file, in both modes: a residual is what remains after the frame of reference
 is subtracted, whether the frame was subtracted from a value or from a
 difference.
 
-The key words "MUST", "MUST NOT" and "MAY" in this file are to be interpreted as
-described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and
+The key words "MUST", "MUST NOT", "SHOULD" and "MAY" in this file are to be
+interpreted as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and
 [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174) when, and only when, they appear in
 all capitals.
 
@@ -168,10 +168,10 @@ after the start value (see [FastLanes Layout](#fastlanes-layout)). The packed re
 follow.
 
 ```
-+------------------+---------------+-------------+----------------+--------------------+-----------------+
-|  PforVectorInfo  |  StartValue   |  LaneBases  |  PackedValues  | ExceptionPositions | ExceptionValues |
-|  (7B or 11B)     | (0B, 4B, 8B)  | (0B, 124B)  |   (variable)   |     (variable)     |   (variable)    |
-+------------------+---------------+-------------+----------------+--------------------+-----------------+
++------------------+---------------+---------------+----------------+--------------------+-----------------+
+|  PforVectorInfo  |  StartValue   |   LaneBases   |  PackedValues  | ExceptionPositions | ExceptionValues |
+|  (7B or 11B)     | (0B, 4B, 8B)  | (0B, 5B-129B) |   (variable)   |     (variable)     |   (variable)    |
++------------------+---------------+---------------+----------------+--------------------+-----------------+
 ```
 
 Vector header sizes:
@@ -183,14 +183,14 @@ Vector header sizes:
 
 A FastLanes delta vector is a vector that uses the layout of packing mode 1 (see
 [Which Vectors Use It](#which-vectors-use-it)). Its header adds the packed lane bases
-after StartValue, 5 to 129 bytes (see [Lane bases](#lane-bases)).
+after StartValue, 5 to 129 bytes (see [Lane Bases](#lane-bases)).
 
 Data section sizes:
 
 | Section             | Size Formula                              | Description                  |
 |---------------------|-------------------------------------------|------------------------------|
 | StartValue          | value\_byte\_width bytes, or 0            | Present only in the delta mode |
-| LaneBases           | 5 + ceil(31 * base\_width / 8) bytes, or 0 | Present only in a FastLanes delta vector; see [Lane bases](#lane-bases) |
+| LaneBases           | 5 + ceil(31 * base\_width / 8) bytes, or 0 | Present only in a FastLanes delta vector; see [Lane Bases](#lane-bases) |
 | PackedValues        | ceil(N * bit\_width / 8)                  | Bit-packed residual values   |
 | ExceptionPositions  | num\_exceptions * 2 bytes                 | uint16 indices of exceptions |
 | ExceptionValues     | num\_exceptions * value\_byte\_width bytes | Original values, or differences in the delta mode |
@@ -502,7 +502,7 @@ value is `frame_of_reference`. In a sequential delta vector every difference is
 a writer that follows [Delta Mode](#delta-mode) stores `d[0]` as 0 and therefore
 writes such a vector only with a frame of 0, where every value is `start_value`. In a
 FastLanes delta vector each lane steps from its own base, so the value at index
-`start(l) + k` is `base[l] + (k + 1) * frame_of_reference`. The decoding steps define
+`start(l) + k` is `base(l) + (k + 1) * frame_of_reference`. The decoding steps define
 the result in every case, and a fill MUST produce the same values they do.
 
 ### Reader Validation
@@ -521,8 +521,9 @@ the following holds, rather than derive a length from the field and continue:
 | `num_elements` is negative, or exceeds the `num_values` of the data page header | num_elements |
 | The offset array for `ceil(num_elements / vector_size)` vectors does not fit in the page | -- |
 | The page has vectors and its first offset is not `num_vectors * 4`, an offset is not larger than the one before it, or `7 + offset` is at or past the end of the page (offsets count from the end of the PFOR header) | offset array |
-| Fewer bytes remain than the vector header needs, including StartValue when the delta flag is set and the packed lane bases of a FastLanes vector | bit_width |
+| Fewer bytes remain than PforVectorInfo needs, plus StartValue when the delta flag is set, plus the 5-byte `(base_frame, base_width)` header of a FastLanes vector | bit_width |
 | `base_width` of a FastLanes vector's lane bases exceeds 32 | base_width |
+| Fewer than `ceil(31 * base_width / 8)` bytes remain for a FastLanes vector's packed lane-base gaps | base_width |
 | `bit_width`, after masking off bit 7, exceeds 32 for INT32 or 64 for INT64 | bit_width |
 | `num_exceptions` exceeds the number of elements in the vector | num_exceptions |
 | The packed values and the exception sections do not fit in the bytes that remain | bit_width, num_exceptions |
@@ -603,9 +604,10 @@ As a check, `index(p)` for `p` from 0 to 31 is:
 +------------------+------------+------------------+----------------+--------------------+-----------------+
 ```
 
-* **LaneBases**: the 32 lane bases, stored as a frame, a width and 31 packed gaps (see
-  [Lane bases](#lane-bases)). The base of lane `l` is the value at index `start(l) - 1`
-  of the vector. The base of lane 0 is StartValue.
+* **LaneBases**: the 31 lane bases for lanes 1 to 31, stored as a frame, a width and 31
+  packed lane-base gaps (see [Lane Bases](#lane-bases)). A writer MUST store bases such
+  that for `l` in 1..31 the base of lane `l` is `values[start(l) - 1]`, the value at
+  index `start(l) - 1` of the vector. The base of lane 0 is StartValue.
 * **PackedValues**: the residuals of the differences `d[]` defined in
   [Delta Mode](#delta-mode), placed so that position `p` holds the residual of
   `d[index(p)]`, and packed in the FastLanes container described below.
@@ -622,7 +624,7 @@ its stored base, as [Decoding a FastLanes Vector](#decoding-a-fastlanes-vector) 
 and not from a sum of the differences before it. A reader MAY reject a vector in which
 a stored base differs from the decoded value at index `start(l) - 1`.
 
-### Lane bases
+### Lane Bases
 
 Every `start(l)` is a multiple of 32, so the 32 lanes' runs begin at indices 0, 32,
 64, ..., 992. Let `B[m]` be the base of the run that begins at index `32 * m`, taking
@@ -634,8 +636,8 @@ B[m] = values[32 * m - 1]            for m = 1 .. 31
 base(l) = B[start(l) div 32]         = B[2 * (l mod 16) + (l div 16)]
 ```
 
-The vector stores the 31 differences between consecutive `B` as a frame of reference and
-a width, as a vector stores its own differences:
+The vector stores the 31 consecutive run-base differences `B[m] - B[m-1]` as a frame of
+reference and a width, as a vector stores its own differences:
 
 ```
  Byte:    0    1    2    3      4         5 ...
@@ -647,23 +649,28 @@ a width, as a vector stores its own differences:
 
 * **base\_frame**: an int32.
 * **base\_width**: 0 to 32.
-* **gaps**: for `m` from 1 to 31, the residual
-  `g[m] = (B[m] - B[m-1]) - base_frame` modulo 2^32, packed at `base_width` bits each in
+* **gaps**: for `m` from 1 to 31, the frame-subtracted residual
+  `g[m] = (B[m] - B[m-1]) - base_frame` modulo 2^32 of the consecutive run-base
+  difference `B[m] - B[m-1]`. The 31 packed gaps are stored at `base_width` bits each in
   the order of `m` as one little-endian bit stream, as in the sequential layout of
-  packing mode 0, and padded with zero bits to a whole byte. With `base_width` 0, no
-  bytes are stored.
+  packing mode 0. When `31 * base_width` is not a multiple of 8, the last byte has
+  unused high bits: a writer MUST set padding bits to 0, and a reader MUST ignore them.
+  With `base_width` 0, no bytes are stored.
 
 A reader computes `B[0] = StartValue` and `B[m] = B[m-1] + g[m] + base_frame` modulo
 2^32, and gives lane `l` the base `B[start(l) div 32]`.
 
-A writer SHOULD set `base_frame` to the smallest of the 31 differences, read as an
-int32, and `base_width` to the bits required for the largest residual. That gives the
-smallest field, and a reader MUST accept any frame and width that reproduce the bases.
-The field is `5 + ceil(31 * base_width / 8)` bytes, from 5 to 129. It is smaller than
-the 124 bytes of 31 unpacked int32 values when `base_width` is 30 or less.
+A writer SHOULD set `base_frame` to the smallest of the 31 run-base differences
+`B[m] - B[m-1]`, read as an int32, and `base_width` to the bits required for the
+largest packed gap `g[m]`. That minimizes the field when the run-base differences do
+not wrap across signed 32-bit bounds, and a reader MUST accept any frame and width that
+reproduce the bases. The field is `5 + ceil(31 * base_width / 8)` bytes, from 5 to 129.
+It is smaller than the 124 bytes of 31 unpacked int32 values when `base_width` is 30 or
+less.
 
-Consecutive run bases are 32 differences apart, so each gap is about 32 times a typical
-difference, and a column of small differences gets a small field.
+Consecutive run bases are 32 differences apart, so each run-base difference
+`B[m] - B[m-1]` is about 32 times a typical difference, and a column of small
+differences gets a small field.
 
 ### The Container
 
@@ -677,7 +684,7 @@ next word. Rows are packed in order 0 to 31. With `bit_width` 0, no words are st
 
 ### Decoding a FastLanes Vector
 
-1. Rebuild the 32 lane bases from the packed lane bases (see [Lane bases](#lane-bases)).
+1. Rebuild the 32 lane bases from the packed lane bases (see [Lane Bases](#lane-bases)).
 2. Unpack the container into `grid[0..1023]` in position order, add
    `frame_of_reference` to each value modulo 2^32, and overwrite each listed
    exception position with its stored difference.
@@ -885,22 +892,24 @@ Lane 1 runs from its base 441: `grid[pos(1, 0)]` = `grid[1]` = 7 gives
 **Input:** the vector of Example 5, `int32 values[1024]` where `values[i] = 7 * i`.
 
 StartValue is 0. The run bases are `B[m] = values[32 * m - 1] = 224 * m - 7` for `m` from
-1 to 31. The differences are `B[1] - B[0] = 217` and `B[m] - B[m-1] = 224` for `m` from
-2 to 31. A writer takes the smallest, 217, as `base_frame`. The residuals are then 0,
-followed by thirty residuals of 7, so `base_width` is 3 and the 31 gaps take
-`ceil(93 / 8)` = 12 bytes.
+1 to 31. The consecutive run-base differences are `B[1] - B[0] = 217` and
+`B[m] - B[m-1] = 224` for `m` from 2 to 31. A writer takes the smallest, 217, as
+`base_frame`. The frame-subtracted packed gaps `g[m] = (B[m] - B[m-1]) - base_frame`
+are then 0 followed by thirty values of 7, so `base_width` is 3 and the 31 packed gaps
+take `ceil(93 / 8)` = 12 bytes.
 
-| Section    | Content                                         | Size     |
-|------------|-------------------------------------------------|----------|
-| base\_frame | 217                                            | 4 bytes  |
-| base\_width | 3                                              | 1 byte   |
-| gaps       | 0, then 7 thirty times, at 3 bits each          | 12 bytes |
-| **Total**  |                                                 | **17 bytes** |
+| Section     | Content                                         | Size     |
+|-------------|-------------------------------------------------|----------|
+| base\_frame | 217                                             | 4 bytes  |
+| base\_width | 3                                               | 1 byte   |
+| gaps        | 0, then 7 thirty times, at 3 bits each          | 12 bytes |
+| **Total**   |                                                 | **17 bytes** |
 
 The 12 gap bytes are `f8 ff ff ff ff ff ff ff ff ff ff 1f`. The first byte holds the
-residual 0 in bits 0 to 2, the first residual 7 in bits 3 to 5 and the low 2 bits of the
-second in bits 6 and 7. The last byte holds the final 5 bits, all ones. Unpacked, the
-same 31 lane bases take 124 bytes. The vector's header is `7 + 4 + 17` = 28 bytes.
+packed gap 0 in bits 0 to 2, the first packed gap 7 in bits 3 to 5 and the low 2 bits
+of the second in bits 6 and 7. The last byte holds the final 5 bits, all ones, with
+three zero padding bits in bits 5 to 7. Unpacked, the same 31 lane bases take 124
+bytes. The vector's header is `7 + 4 + 17` = 28 bytes.
 
 ## PFOR and DELTA\_BINARY\_PACKED
 
