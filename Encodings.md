@@ -425,6 +425,14 @@ the encoding and decoding procedures, is in [AlpEncoding.md](AlpEncoding.md).
 <a name="PFOR"></a>
 ### Patched Frame of Reference (PFOR = 11)
 
+**This encoding is in Preview.**
+
+**Note**: Preview means that:
+1. The encoding is finalized (the specification is stable).
+2. The implementation is ongoing in the ecosystem (e.g., parquet-java, etc.) but may not be complete.
+3. The Parquet community recommends only using the encoding when you are sure your reader supports it.
+4. Writers are recommended to provide an opt-in flag to enable this encoding.
+
 Supported Types: INT32, INT64
 
 PFOR (Patched Frame of Reference) compresses integer columns by subtracting a
@@ -437,7 +445,7 @@ overhead of storing exceptions, so that a few outliers do not set the bit width
 of the whole vector.
 
 A writer may instead pack the differences between successive values. That choice
-is the **delta mode**, it is recorded per vector in bit 7 of `bit_width`, and a
+is the **delta mode**; it is recorded per vector in bit 7 of `bit_width`, and a
 vector in that mode carries its own first value so that it still decodes without
 reading the vector before it. The frame of reference, the bit width and the
 exceptions are then chosen over the differences as they would be over the values,

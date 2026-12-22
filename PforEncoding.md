@@ -175,16 +175,18 @@ follow.
 ```
 
 Vector header sizes:
+
 | Type   | PforVectorInfo | Total Header, plain | Total Header, delta mode | Total Header, FastLanes delta |
 |--------|----------------|---------------------|--------------------------|-------------------------------|
 | INT32  | 7 bytes        | 7 bytes             | 11 bytes                 | 135 bytes                     |
 | INT64  | 11 bytes       | 11 bytes            | 19 bytes                 | --                            |
 
 A FastLanes delta vector is a vector that uses the layout of packing mode 1 (see
-[Which vectors use it](#which-vectors-use-it)). Its header adds 124 bytes of lane bases
+[Which Vectors Use It](#which-vectors-use-it)). Its header adds 124 bytes of lane bases
 after StartValue.
 
 Data section sizes:
+
 | Section             | Size Formula                              | Description                  |
 |---------------------|-------------------------------------------|------------------------------|
 | StartValue          | value\_byte\_width bytes, or 0            | Present only in the delta mode |
@@ -379,10 +381,9 @@ prescribe how a writer enumerates candidates.
 The cost model evaluates every candidate bit width and selects the one that
 minimizes total encoded size. It runs on the residuals as given, so it assumes the
 delta decision is already made. Plain FOR encoding instead uses the bit width of the
-maximum residual. It is informative, not
-normative: a writer MAY pack at any width from 0 to the type's maximum, since a
-reader decodes every width the same way, and the model below is one way to find a
-small encoding.
+maximum residual. This cost model is informative, not normative: a writer MAY pack at
+any width from 0 to the type's maximum, since a reader decodes every width the same
+way, and the model below is one way to find a small encoding.
 
 **Algorithm:**
 
@@ -464,11 +465,11 @@ values (see [PackedValues](#packedvalues)).
 ```
 
 A FastLanes delta vector in a page in packing mode 1 is decoded as
-[Decoding a FastLanes vector](#decoding-a-fastlanes-vector) describes. Every other
+[Decoding a FastLanes Vector](#decoding-a-fastlanes-vector) describes. Every other
 vector is decoded as follows.
 
 For each vector, read PforVectorInfo from the vector header. Mask bit 7 off `bit_width`
-to get the width, and keep it as the delta flag. If the delta flag is set, read
+to get the width, and keep bit 7 as the delta flag. If the delta flag is set, read
 StartValue from the `value_byte_width` bytes that follow the header; the packed
 residuals begin after it. A reader MUST check that the StartValue bytes are within the
 page before reading them. A bound check made before the flag was read does not cover
@@ -615,7 +616,7 @@ otherwise mean what they mean in a sequential delta vector. The residuals are th
 the sequential delta vector, placed in a different order.
 
 The stored lane bases define the decoded values: each lane's running sum starts from
-its stored base, as [Decoding a FastLanes vector](#decoding-a-fastlanes-vector) shows,
+its stored base, as [Decoding a FastLanes Vector](#decoding-a-fastlanes-vector) shows,
 and not from a sum of the differences before it. A reader MAY reject a vector in which
 a stored base differs from the decoded value at index `start(l) - 1`.
 
@@ -798,8 +799,7 @@ belongs.
 ## Example 5: FastLanes Delta Vector
 
 **Input:** `int32 values[1024]` where `values[i] = 7 * i`, stored as a full delta vector
-in a page in packing mode 1. This is the first vector of the `constant_step` FastLanes
-golden page.
+in a page in packing mode 1.
 
 The differences are `d` = \[0, 7, 7, ..., 7\]. As in Example 4, a frame of 7 makes
 every residual 0 except that of `d[0]`, which falls below the frame, so bit\_width = 0
