@@ -41,7 +41,9 @@ or more encoded vectors (batches of values). Each vector contains up to
 an empty offset array, and is 7 bytes long.
 
 PFOR encodes the values of a data page (DataPageHeader or DataPageHeaderV2). A writer
-MUST NOT use it for a dictionary page.
+MUST NOT use it for a dictionary page. The separate
+[PFOR\_BYTE\_ARRAY](Encodings.md#PFORBYTEARRAY) (`PFOR_BYTE_ARRAY = 12`) encoding embeds
+an `INT32` PFOR stream to encode cumulative byte offsets for `BYTE_ARRAY` data pages.
 
 ```
 +-------------+-----------------------------+--------------------------------------+

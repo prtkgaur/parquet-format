@@ -678,6 +678,15 @@ enum Encoding {
       detailed specification.
    */
   PFOR = 11;
+
+  /** Patched Frame of Reference byte array encoding for BYTE_ARRAY.
+      Stores cumulative INT32 byte offsets encoded with PFOR (typically in
+      FastLanes delta mode so adjacent differences are string lengths),
+      followed by the concatenated raw byte payloads. Enables O(1)-vector,
+      single-lane random seeks within a data page. See Encodings.md for the
+      detailed specification.
+   */
+  PFOR_BYTE_ARRAY = 12;
 }
 
 /**
